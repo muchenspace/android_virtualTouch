@@ -31,14 +31,41 @@
                    不见满街漂亮妹，哪个归得程序员？
                          ！！BUG退散！！
  */
+#include <poll.h>
+#include <signal.h>
+#include <sys/signalfd.h>
 #include <unistd.h>
+#include <cerrno>
 #include <chrono>
-#include <thread>
+#include <cstdio>
 #include "touch/touch.h"
 
 int main()
 {
+    // 在创建线程前统一接收退出信号，由主线程正常析构触摸设备
+    sigset_t mask;
+    sigemptyset(&mask);
+    for (int sig: {SIGINT, SIGTERM, SIGHUP}) sigaddset(&mask, sig);
+    if (sigprocmask(SIG_BLOCK, &mask, nullptr) < 0)
+    {
+        perror("sigprocmask");
+        return 1;
+    }
+    int signalFd = signalfd(-1, &mask, SFD_CLOEXEC | SFD_NONBLOCK);
+    if (signalFd < 0)
+    {
+        perror("signalfd");
+        return 1;
+    }
     touch touchTest;
+    pollfd pfd{signalFd, POLLIN, 0};
+    auto waitFor = [&](int ms)
+    {
+        if (!touchTest.isReady()) return false;
+        int ret;
+        do ret = poll(&pfd, 1, ms); while (ret < 0 && errno == EINTR);
+        return ret == 0 && touchTest.isReady();
+    };
 
     const int swipeId = 1;
     const int tapId = 2;
@@ -47,12 +74,11 @@ int main()
     const Vector2 swipeEnd{500.0f, 1000.0f};
     const Vector2 tapPos{500.0f, 700.0f};
 
-    while (true)
+    while (waitFor(0))
     {
         auto periodStart = std::chrono::steady_clock::now();
 
-        while (std::chrono::duration_cast<std::chrono::seconds>(
-                   std::chrono::steady_clock::now() - periodStart).count() < 5)
+        while (std::chrono::steady_clock::now() - periodStart < std::chrono::seconds(5))
         {
             touchTest.touchDown(swipeId, swipeStart);
             for (int step = 1; step <= 20; ++step)
@@ -63,21 +89,22 @@ int main()
                     swipeStart.y + (swipeEnd.y - swipeStart.y) * t
                 };
                 touchTest.touchMove(swipeId, curPos);
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                if (!waitFor(10)) break;
             }
             touchTest.touchUp(swipeId);
 
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (!waitFor(100)) break;
 
             touchTest.touchDown(tapId, tapPos);
-            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            if (!waitFor(80)) break;
             touchTest.touchUp(tapId);
 
-            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            if (!waitFor(120)) break;
         }
 
-        std::this_thread::sleep_for(std::chrono::seconds(2));
+        if (!waitFor(2000)) break;
     }
 
-    return 0;
+    close(signalFd);
+    return touchTest.isReady() ? 0 : 1;
 }

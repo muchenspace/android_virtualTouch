@@ -1,16 +1,27 @@
 cmake_minimum_required(VERSION 3.21)
 
-# NDK 路径：优先使用环境变量 ANDROID_NDK_HOME，否则使用默认路径
-if(NOT DEFINED ENV{ANDROID_NDK_HOME})
-    set(NDK_PATH C:/Android/Sdk/ndk/27.3.13750724) # 记得修改一下ndk路径
-else()
-    set(NDK_PATH $ENV{ANDROID_NDK_HOME})
+# 未指定 NDK 时，从本机 Android SDK 中查找
+if(NOT CMAKE_TOOLCHAIN_FILE)
+    if(NOT ANDROID_NDK)
+        set(ANDROID_NDK "$ENV{ANDROID_NDK_HOME}")
+    endif()
+    if(ANDROID_NDK)
+        file(TO_CMAKE_PATH "${ANDROID_NDK}/build/cmake/android.toolchain.cmake" CMAKE_TOOLCHAIN_FILE)
+    else()
+        find_path(SDK_PATH ndk HINTS ENV ANDROID_HOME ENV ANDROID_SDK_ROOT "C:/Android/Sdk" NO_DEFAULT_PATH)
+        file(GLOB NDK_LIST "${SDK_PATH}/ndk/*/build/cmake/android.toolchain.cmake")
+        list(SORT NDK_LIST COMPARE NATURAL ORDER DESCENDING)
+        if(NDK_LIST)
+            list(GET NDK_LIST 0 CMAKE_TOOLCHAIN_FILE)
+        endif()
+    endif()
+    if(NOT EXISTS "${CMAKE_TOOLCHAIN_FILE}")
+        message(FATAL_ERROR "未找到 Android NDK，请设置 ANDROID_NDK_HOME 或指定 CMAKE_TOOLCHAIN_FILE")
+    endif()
 endif()
 
 set(ANDROID_ABI arm64-v8a)
-set(ANDROID_NDK ${NDK_PATH})
-set(ANDROID_SDK_ROOT ${NDK_PATH})
-set(CMAKE_TOOLCHAIN_FILE ${NDK_PATH}/build/cmake/android.toolchain.cmake)
+set(ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES ON)
 
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
@@ -23,6 +34,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_executable(touch
     src/main.cpp
     src/touch/touch.cpp
+    src/touch/physical.cpp
     src/touch/vector2.cpp
 )
 
